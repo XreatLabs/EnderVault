@@ -53,7 +53,7 @@ final class EnderChestCommand implements TabExecutor {
         } else if (sub.equals("buy")) {
             Integer vault = args.length < 2 ? null : parse(args[1]);
             if (vault == null) plugin.send(player, "invalid-vault");
-            else plugin.purchases().buy(player, vault, PurchaseManager.Method.ANY);
+            else plugin.purchases().buy(player, vault, PurchaseManager.Method.ANY, () -> {});
         } else {
             Integer vault = parse(sub);
             if (vault == null) plugin.send(player, "invalid-command");

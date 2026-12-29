@@ -33,10 +33,23 @@ final class Currencies {
         return viaVault() ? VaultHook.format(amount) : "$" + String.format(Locale.US, "%,.2f", amount);
     }
 
-    boolean takeCoins(Player player, PlayerData data, int amount) {
-        if (plugin.settings().useCustomCoins) return data.takeCoins(amount);
+    void giveMoney(Player player, double amount) {
+        if (!viaVault() || !VaultHook.give(player, amount)) logFailedRefund(player, formatMoney(amount));
+    }
+
+    boolean takePoints(Player player, int amount) {
         return plugin.settings().usePlayerPoints
                 && Boolean.TRUE.equals(playerPoints("take", new Class<?>[]{UUID.class, int.class}, player.getUniqueId(), amount));
+    }
+
+    void givePoints(Player player, int amount) {
+        if (!Boolean.TRUE.equals(playerPoints("give", new Class<?>[]{UUID.class, int.class}, player.getUniqueId(), amount))) {
+            logFailedRefund(player, amount + " points");
+        }
+    }
+
+    private void logFailedRefund(Player player, String amount) {
+        plugin.getLogger().severe("Could not refund " + amount + " to " + player.getName() + ". Please do it manually.");
     }
 
     /** Balance lines for the menu. */
@@ -54,7 +67,7 @@ final class Currencies {
         return lines;
     }
 
-    /** PlayerPoints is not in a public repository we can rely on, and these two methods never changed. */
+    /** PlayerPoints is not in a public repository we can rely on, and these methods never changed. */
     private Object playerPoints(String method, Class<?>[] types, Object... args) {
         Plugin points = Bukkit.getPluginManager().getPlugin("PlayerPoints");
         if (points == null || !points.isEnabled()) return null;

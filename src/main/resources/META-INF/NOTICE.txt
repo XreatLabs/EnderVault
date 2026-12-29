@@ -1,0 +1,7 @@
+EnderVaults includes MariaDB Connector/J 2.7.12, unmodified except that its
+packages were renamed from org.mariadb.jdbc to com.plugin.endervaults.lib.mariadb.
+
+Copyright MariaDB Corporation Ab and contributors.
+Licensed under the GNU Lesser General Public License v2.1 or later:
+https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
+Source: https://github.com/mariadb-corporation/mariadb-connector-j

@@ -9,12 +9,15 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /** /ec admin ... Works from the console and for offline players. */
 final class AdminCommand {
 
-    private static final List<String> SUBCOMMANDS = Arrays.asList("open", "give", "reset", "clear", "coins", "info", "reload");
+    private static final List<String> SUBCOMMANDS = Arrays.asList("open", "give", "reset", "clear", "coins", "info", "import", "reload");
 
     private final EnderVaults plugin;
 
@@ -29,6 +32,10 @@ final class AdminCommand {
             sender.sendMessage("EnderVaults configuration reloaded.");
             return;
         }
+        if (sub.equals("import")) {
+            plugin.importFiles(sender);
+            return;
+        }
         int required = sub.equals("reset") || sub.equals("info") ? 2
                 : sub.equals("open") || sub.equals("give") || sub.equals("clear") ? 3 : sub.equals("coins") ? 4 : -1;
         if (required < 0 || args.length < required) {
@@ -36,11 +43,17 @@ final class AdminCommand {
             return;
         }
         String name = sub.equals("coins") ? args[2] : args[1];
-        UUID target = plugin.names().find(name);
-        if (target == null) {
-            plugin.send(sender, "unknown-player", "player", name);
-            return;
-        }
+        CompletableFuture<UUID> lookup = plugin.store().find(name);
+        BiConsumer<UUID, Throwable> next = (target, error) -> {
+            if (error != null) plugin.send(sender, "load-failed");
+            else if (target == null) plugin.send(sender, "unknown-player", "player", name);
+            else run(sender, sub, args, required, target, name);
+        };
+        if (sender instanceof Player) Tasks.then(plugin, (Player) sender, lookup, next, target -> {});
+        else lookup.whenComplete(next);
+    }
+
+    private void run(CommandSender sender, String sub, String[] args, int required, UUID target, String name) {
         if (sub.equals("coins")) {
             coins(sender, args[1].toLowerCase(Locale.ROOT), target, name, EnderChestCommand.parse(args[3]));
             return;
@@ -56,22 +69,15 @@ final class AdminCommand {
                 else plugin.send(sender, "must-be-player");
                 break;
             case "give":
-                edit(sender, target, data -> {
-                    synchronized (data) {
-                        data.setUnlocked(Math.max(data.getUnlocked(), vault));
-                    }
-                    plugin.store().save(data);
+                edit(sender, target, data -> plugin.store().raiseUnlocked(data, vault), data -> {
                     sender.sendMessage(name + " now has " + data.getUnlocked() + " vaults.");
                     Player online = Bukkit.getPlayer(target);
                     if (online != null) plugin.send(online, "vault-received", "vault", data.getUnlocked());
                 });
                 break;
             case "reset":
-                edit(sender, target, data -> {
-                    data.setUnlocked(1);
-                    plugin.store().save(data);
-                    sender.sendMessage(name + " is back to 1 vault. Items in locked vaults are kept.");
-                });
+                edit(sender, target, data -> plugin.store().setUnlocked(data, 1), data ->
+                        sender.sendMessage(name + " is back to 1 vault. Items in locked vaults are kept."));
                 break;
             case "clear":
                 if (vault == 1 && plugin.settings().vanillaFirstVault) {
@@ -82,20 +88,13 @@ final class AdminCommand {
                     sender.sendMessage("This permanently deletes all items. Run: /ec admin clear " + name + " " + vault + " confirm");
                     break;
                 }
-                edit(sender, target, data -> {
-                    if (plugin.vaults().isOpen(target, vault)) {
-                        plugin.send(sender, "vault-busy");
-                        return;
-                    }
-                    if (data.setVault(vault, Collections.<StoredItem>emptyList())) plugin.store().save(data);
-                    sender.sendMessage("Cleared vault " + vault + " of " + name + ".");
-                });
+                clear(sender, target, name, vault);
                 break;
             default: // info
-                edit(sender, target, data -> {
+                edit(sender, target, NOTHING, data -> {
                     sender.sendMessage(name + " (" + target + "): " + data.getUnlocked() + " vaults, " + data.getCoins() + " coins");
                     for (int n = 1; n <= plugin.settings().maxVaults; n++) {
-                        int items = data.getVault(n).size();
+                        int items = data.usedSlots(n);
                         if (items > 0) sender.sendMessage("Vault " + n + ": " + items + " slots used");
                     }
                 });
@@ -111,21 +110,38 @@ final class AdminCommand {
             usage(sender);
             return;
         }
-        edit(sender, target, data -> {
-            synchronized (data) {
-                long now = action.equals("set") ? amount : action.equals("give") ? (long) data.getCoins() + amount : (long) data.getCoins() - amount;
-                data.setCoins((int) Math.max(0, Math.min(Integer.MAX_VALUE, now)));
-            }
-            plugin.store().save(data);
+        edit(sender, target, data -> action.equals("set") ? plugin.store().setCoins(data, amount)
+                : plugin.store().addCoins(data, action.equals("give") ? amount : -amount), data -> {
             sender.sendMessage(name + " now has " + data.getCoins() + " coins.");
             if (!plugin.settings().useCustomCoins) sender.sendMessage("Note: economy.use-custom-coins is off, so these cannot be spent.");
         });
     }
 
-    private void edit(CommandSender sender, UUID target, Consumer<PlayerData> action) {
-        plugin.store().load(target).whenComplete((data, error) -> {
+    private void clear(CommandSender sender, UUID target, String name, int vault) {
+        if (plugin.vaults().isOpen(target, vault)) {
+            plugin.send(sender, "vault-busy");
+            return;
+        }
+        edit(sender, target, NOTHING, data -> plugin.store().beginEdit(data, vault).whenComplete((reserved, error) -> {
+            if (error != null) {
+                plugin.send(sender, "load-failed");
+            } else if (!reserved) {
+                plugin.send(sender, "vault-busy");
+            } else {
+                if (data.setVault(vault, Collections.<StoredItem>emptyList())) plugin.store().saveVault(data, vault);
+                plugin.store().endEdit(data, vault);
+                sender.sendMessage("Cleared vault " + vault + " of " + name + ".");
+            }
+        }));
+    }
+
+    private static final Function<PlayerData, CompletableFuture<Void>> NOTHING = data -> CompletableFuture.completedFuture(null);
+
+    /** Loads the player, applies the change, and reports only once it is stored. */
+    private void edit(CommandSender sender, UUID target, Function<PlayerData, CompletableFuture<Void>> change, Consumer<PlayerData> report) {
+        plugin.store().load(target).thenCompose(data -> change.apply(data).thenApply(done -> data)).whenComplete((data, error) -> {
             if (error != null) plugin.send(sender, "load-failed");
-            else action.accept(data);
+            else report.accept(data);
         });
     }
 
@@ -136,6 +152,7 @@ final class AdminCommand {
         EnderChestCommand.line(sender, "&e/ec admin clear <player> <vault> &7- Delete its items");
         EnderChestCommand.line(sender, "&e/ec admin coins <give|take|set> <player> <amount>");
         EnderChestCommand.line(sender, "&e/ec admin info <player>");
+        EnderChestCommand.line(sender, "&e/ec admin import &7- Copy local files into MySQL");
         EnderChestCommand.line(sender, "&e/ec admin reload");
     }
 

@@ -10,6 +10,7 @@ import org.bukkit.inventory.ItemStack;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
@@ -21,6 +22,9 @@ final class VaultManager {
     private final EnderVaults plugin;
     /** Exactly one live inventory per vault, otherwise two viewers could duplicate items. */
     private final Map<String, VaultHolder> open = new ConcurrentHashMap<>();
+
+    /** Vaults waiting for the storage. */
+    private final Set<String> opening = ConcurrentHashMap.newKeySet();
 
     VaultManager(EnderVaults plugin) {
         this.plugin = plugin;
@@ -45,17 +49,20 @@ final class VaultManager {
         return rows;
     }
 
-    /** Runs the action on the player's thread once their data is in memory. */
+    /** Runs the action on the player's thread with up-to-date data. */
     void withData(Player player, Consumer<PlayerData> action) {
-        PlayerData cached = plugin.store().cached(player.getUniqueId());
-        if (cached != null) {
-            action.accept(cached);
-            return;
-        }
-        plugin.store().load(player.getUniqueId()).whenComplete((data, error) -> Tasks.run(plugin, player, () -> {
-            if (error != null) plugin.send(player, "load-failed");
-            else action.accept(data);
-        }));
+        withData(player, action, () -> {});
+    }
+
+    void withData(Player player, Consumer<PlayerData> action, Runnable failed) {
+        Tasks.then(plugin, player, plugin.store().load(player.getUniqueId()), (data, error) -> {
+            if (error == null) {
+                action.accept(data);
+            } else {
+                failed.run();
+                plugin.send(player, "load-failed");
+            }
+        }, data -> failed.run());
     }
 
     void openOwn(Player player, int vault) {
@@ -95,43 +102,93 @@ final class VaultManager {
             }
             return;
         }
-        plugin.store().load(owner).whenComplete((data, error) -> Tasks.run(plugin, admin, () -> {
+        Tasks.then(plugin, admin, plugin.store().load(owner), (data, error) -> {
             if (error != null) plugin.send(admin, "load-failed");
             else show(admin, data, vault);
-        }));
+        }, data -> {});
     }
 
     private void show(Player viewer, PlayerData data, int vault) {
-        Settings settings = plugin.settings();
-        boolean own = viewer.getUniqueId().equals(data.owner);
-        if (own && vault == 1 && settings.vanillaFirstVault) {
+        if (viewer.getUniqueId().equals(data.owner) && vault == 1 && plugin.settings().vanillaFirstVault) {
             viewer.openInventory(viewer.getEnderChest());
-        } else {
-            // Close first: if this same vault is already on screen, that saves and releases it.
-            viewer.closeInventory();
-            String key = key(data.owner, vault);
-            VaultHolder holder;
-            synchronized (open) {
-                holder = open.get(key);
-                if (holder != null && Tasks.FOLIA) {
-                    // Two viewers may live on different threads there.
-                    plugin.send(viewer, "vault-busy");
-                    return;
-                }
-                if (holder == null) {
-                    // Others always see all six rows, so nothing the owner has stored is hidden from them.
-                    holder = create(viewer, data, vault, own ? rows(viewer) * 9 : 54);
-                    open.put(key, holder);
-                }
-            }
-            viewer.openInventory(holder.inventory);
-            if (!holder.inventory.getViewers().contains(viewer)) { // another plugin cancelled it
-                release(holder, null);
+            opened(viewer, data, vault);
+            return;
+        }
+        // Close first: if this same vault is already on screen, that saves and releases it.
+        viewer.closeInventory();
+        String key = key(data.owner, vault);
+        synchronized (open) {
+            VaultHolder holder = open.get(key);
+            // On Folia two viewers may live on different threads.
+            if (opening.contains(key) || (holder != null && Tasks.FOLIA)) {
+                plugin.send(viewer, "vault-busy");
                 return;
             }
+            if (holder != null) {
+                if (present(viewer, holder)) opened(viewer, data, vault);
+                return;
+            }
+            opening.add(key);
         }
-        if (own) plugin.send(viewer, "vault-opened", "vault", vault);
-        if (settings.sounds) Compat.playOpen(viewer);
+        Tasks.then(plugin, viewer, plugin.store().beginEdit(data, vault), (reserved, error) -> {
+            try {
+                if (error != null) plugin.send(viewer, "load-failed");
+                else if (!reserved) plugin.send(viewer, "vault-busy");
+                else begin(viewer, data, vault);
+            } finally {
+                opening.remove(key);
+            }
+        }, reserved -> {
+            if (Boolean.TRUE.equals(reserved)) plugin.store().endEdit(data, vault);
+            opening.remove(key);
+        });
+    }
+
+    private void begin(Player viewer, PlayerData data, int vault) {
+        boolean own = viewer.getUniqueId().equals(data.owner);
+        VaultHolder holder;
+        try {
+            viewer.closeInventory(); // they may have opened something while we were waiting
+            // Others always see all six rows, so nothing the owner has stored is hidden from them.
+            holder = create(viewer, data, vault, own ? rows(viewer) * 9 : 54);
+        } catch (RuntimeException | Error e) {
+            plugin.store().endEdit(data, vault);
+            throw e;
+        }
+        open.put(key(data.owner, vault), holder);
+        if (own && vault == 1) moveVanillaItems(viewer, holder);
+        if (present(viewer, holder)) opened(viewer, data, vault);
+    }
+
+    private boolean present(Player viewer, VaultHolder holder) {
+        viewer.openInventory(holder.inventory);
+        if (holder.inventory.getViewers().contains(viewer)) return true;
+        release(holder, null); // another plugin cancelled it
+        return false;
+    }
+
+    private void opened(Player viewer, PlayerData data, int vault) {
+        if (viewer.getUniqueId().equals(data.owner)) plugin.send(viewer, "vault-opened", "vault", vault);
+        if (plugin.settings().sounds) Compat.playOpen(viewer);
+    }
+
+    /** When vault 1 replaces the vanilla ender chest, brings along what is still in there. */
+    private void moveVanillaItems(Player player, VaultHolder holder) {
+        Inventory vanilla = player.getEnderChest();
+        boolean moved = false;
+        for (int slot = 0; slot < vanilla.getSize(); slot++) {
+            ItemStack item = vanilla.getItem(slot);
+            if (item == null || item.getType() == Material.AIR) continue;
+            int target = holder.inventory.getItem(slot % holder.inventory.getSize()) == null && slot < holder.inventory.getSize()
+                    ? slot : holder.inventory.firstEmpty();
+            if (target < 0) break; // the rest follows when there is room
+            holder.inventory.setItem(target, item);
+            vanilla.setItem(slot, null);
+            moved = true;
+        }
+        if (!moved) return;
+        save(holder, player);
+        player.saveData(); // so that a crash cannot bring the originals back
     }
 
     private VaultHolder create(Player viewer, PlayerData data, int vault, int size) {
@@ -190,7 +247,7 @@ final class VaultManager {
             }
         }
         items.addAll(holder.withheld);
-        if (holder.data.setVault(holder.vault, items)) plugin.store().save(holder.data);
+        if (holder.data.setVault(holder.vault, items)) plugin.store().saveVault(holder.data, holder.vault);
     }
 
     void closed(VaultHolder holder, HumanEntity viewer) {
@@ -203,7 +260,22 @@ final class VaultManager {
             for (HumanEntity other : holder.inventory.getViewers()) {
                 if (other != leaving && !other.equals(leaving)) return;
             }
-            open.remove(key(holder.data.owner, holder.vault), holder);
+            if (open.remove(key(holder.data.owner, holder.vault), holder)) plugin.store().endEdit(holder.data, holder.vault);
+        }
+    }
+
+    /** Closes vaults whose reservation is about to run out because the database is unreachable. */
+    void closeUnsafe() {
+        for (VaultHolder holder : open.values()) {
+            if (plugin.store().mayEdit(holder.data, holder.vault)) continue;
+            for (HumanEntity viewer : new ArrayList<>(holder.inventory.getViewers())) {
+                if (!(viewer instanceof Player)) continue;
+                Tasks.run(plugin, (Player) viewer, () -> {
+                    if (!holder.inventory.getViewers().contains(viewer)) return;
+                    viewer.closeInventory();
+                    plugin.send(viewer, "connection-lost");
+                });
+            }
         }
     }
 
@@ -224,6 +296,7 @@ final class VaultManager {
             try {
                 save(holder, null);
                 for (HumanEntity viewer : new ArrayList<>(holder.inventory.getViewers())) viewer.closeInventory();
+                plugin.store().endEdit(holder.data, holder.vault);
             } catch (RuntimeException e) {
                 plugin.getLogger().log(Level.SEVERE, "Error while closing a vault of " + holder.data.owner, e);
             }

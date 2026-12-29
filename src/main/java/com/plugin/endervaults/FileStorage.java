@@ -21,7 +21,7 @@ import java.util.logging.Logger;
  * Loads and saves one file per player. All disk access happens on a single thread,
  * so a load that follows a save always sees that save.
  */
-final class PlayerStore {
+final class FileStorage implements Storage {
 
     private static final long IDLE_MILLIS = TimeUnit.MINUTES.toMillis(5);
 
@@ -31,6 +31,7 @@ final class PlayerStore {
     }
 
     private final Path folder;
+    private final NameIndex names;
     private final Logger logger;
     private final Predicate<UUID> inUse;
     private final Map<UUID, Entry> cache = new ConcurrentHashMap<>();
@@ -43,19 +44,18 @@ final class PlayerStore {
     });
 
     /** @param inUse tells whether a player's vaults are open and must stay in memory */
-    PlayerStore(Path folder, Logger logger, Predicate<UUID> inUse) {
+    FileStorage(Path folder, NameIndex names, Logger logger, Predicate<UUID> inUse) {
         this.folder = folder;
+        this.names = names;
         this.logger = logger;
         this.inUse = inUse;
         io.scheduleWithFixedDelay(this::maintain, 1, 1, TimeUnit.MINUTES);
-    }
-
-    ScheduledExecutorService executor() {
-        return io;
+        io.scheduleWithFixedDelay(this::flushNames, 10, 10, TimeUnit.SECONDS);
     }
 
     /** Completes exceptionally when a file is damaged; the file is then left untouched. */
-    CompletableFuture<PlayerData> load(UUID id) {
+    @Override
+    public CompletableFuture<PlayerData> load(UUID id) {
         Entry created = new Entry();
         Entry entry = cache.putIfAbsent(id, created);
         if (entry != null) {
@@ -74,8 +74,8 @@ final class PlayerStore {
         return created.future;
     }
 
-    /** @return the data if it is already in memory, otherwise null */
-    PlayerData cached(UUID id) {
+    @Override
+    public PlayerData cached(UUID id) {
         Entry entry = cache.get(id);
         if (entry == null) return null;
         try {
@@ -85,7 +85,7 @@ final class PlayerStore {
         }
     }
 
-    void save(PlayerData data) {
+    private void save(PlayerData data) {
         unsaved.put(data.owner, data);
         try {
             io.execute(() -> write(data));
@@ -94,19 +94,95 @@ final class PlayerStore {
         }
     }
 
-    void joined(UUID id) {
+    @Override
+    public void joined(UUID id, String name) {
+        names.seen(id, name);
         online.add(id);
         load(id);
     }
 
-    void left(UUID id) {
+    @Override
+    public void left(UUID id) {
         online.remove(id);
         Entry entry = cache.get(id);
         if (entry != null) entry.lastUsed = System.currentTimeMillis();
     }
 
-    /** Waits until everything is on disk. */
-    void close() {
+    @Override
+    public CompletableFuture<UUID> find(String name) {
+        return CompletableFuture.completedFuture(names.find(name));
+    }
+
+    // Only this server uses the files, so nothing has to be reserved.
+    @Override
+    public CompletableFuture<Boolean> beginEdit(PlayerData data, int vault) {
+        return CompletableFuture.completedFuture(true);
+    }
+
+    @Override
+    public boolean mayEdit(PlayerData data, int vault) {
+        return true;
+    }
+
+    @Override
+    public void endEdit(PlayerData data, int vault) {}
+
+    @Override
+    public void saveVault(PlayerData data, int vault) {
+        save(data);
+    }
+
+    private CompletableFuture<Void> saved(PlayerData data) {
+        save(data);
+        return CompletableFuture.completedFuture(null);
+    }
+
+    @Override
+    public CompletableFuture<Void> raiseUnlocked(PlayerData data, int vaults) {
+        synchronized (data) {
+            data.setUnlocked(Math.max(data.getUnlocked(), vaults));
+        }
+        return saved(data);
+    }
+
+    @Override
+    public CompletableFuture<Void> setUnlocked(PlayerData data, int vaults) {
+        data.setUnlocked(vaults);
+        return saved(data);
+    }
+
+    @Override
+    public CompletableFuture<Void> setCoins(PlayerData data, int coins) {
+        data.setCoins(coins);
+        return saved(data);
+    }
+
+    @Override
+    public CompletableFuture<Void> addCoins(PlayerData data, int amount) {
+        data.addCoins(amount);
+        return saved(data);
+    }
+
+    @Override
+    public CompletableFuture<Boolean> buyWithCoins(PlayerData data, int vault, int price) {
+        synchronized (data) {
+            if (!data.takeCoins(price)) return CompletableFuture.completedFuture(false);
+            data.setUnlocked(Math.max(data.getUnlocked(), vault));
+        }
+        save(data);
+        return CompletableFuture.completedFuture(true);
+    }
+
+    private void flushNames() {
+        try {
+            names.flush();
+        } catch (IOException | RuntimeException e) {
+            logger.log(Level.SEVERE, "Could not save names.tsv. It will be retried.", e);
+        }
+    }
+
+    @Override
+    public void close() {
         io.shutdown();
         try {
             if (!io.awaitTermination(30, TimeUnit.SECONDS)) logger.severe("Timed out while saving vaults!");
@@ -114,6 +190,7 @@ final class PlayerStore {
             Thread.currentThread().interrupt();
         }
         for (PlayerData data : unsaved.values()) write(data);
+        flushNames();
     }
 
     private PlayerData read(UUID id) throws IOException {

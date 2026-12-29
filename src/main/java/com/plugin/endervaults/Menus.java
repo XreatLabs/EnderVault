@@ -27,7 +27,7 @@ final class Menus {
                 if (n <= unlocked) {
                     List<String> lore = new ArrayList<>();
                     if (n > 1 || !settings.vanillaFirstVault) {
-                        lore.add("&7Slots used: &f" + data.getVault(n).size() + "/" + plugin.vaults().rows(player) * 9);
+                        lore.add("&7Slots used: &f" + data.usedSlots(n) + "/" + plugin.vaults().rows(player) * 9);
                     }
                     lore.add("&eClick to open");
                     menu.inventory.setItem(n - 1, icon(Compat.item(settings.material("unlocked-material"), Material.EMERALD_BLOCK),
@@ -75,8 +75,7 @@ final class Menus {
     private void option(Menu menu, int slot, String material, String name, Player player, int vault, PurchaseManager.Method method) {
         menu.inventory.setItem(slot, icon(Compat.item(material, Material.GOLD_INGOT), 1, name, new ArrayList<>()));
         menu.actions.put(slot, click -> {
-            plugin.purchases().buy(player, vault, method);
-            openList(player);
+            plugin.purchases().buy(player, vault, method, () -> openList(player));
         });
     }
 

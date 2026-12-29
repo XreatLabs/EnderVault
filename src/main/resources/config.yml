@@ -1,15 +1,33 @@
 # EnderVaults Configuration
 # Created by xreatlabs
 
+# Where vaults are stored. Changing this needs a restart.
+storage:
+  # file  = in this plugin's folder
+  # mysql = in a MySQL 5.7+ or MariaDB database, shared by all servers that use it.
+  #         Use the same Minecraft version on all of them. To copy existing files
+  #         into the database, run /ec admin import on each server.
+  type: file
+  mysql:
+    host: localhost
+    port: 3306
+    database: minecraft
+    username: root
+    password: ""
+    table-prefix: "endervaults_"
+    use-ssl: false
+
 # How many vaults a player can own (1-45).
 # Give a rank free vaults with the permission endervaults.vaults.<number>
 max-vaults: 9
 # Rows per vault (1-6). Set a lower number to give ranks more with endervaults.rows.<number>
 # Shrinking never deletes items: whatever no longer fits is kept and comes back when there is room.
 vault-rows: 6
-# Vault 1 is the normal Minecraft ender chest, so existing items stay where they are.
-# If false, vault 1 is stored by this plugin like the others.
-vault-1-is-enderchest: true
+# true  = vault 1 is the normal Minecraft ender chest. It cannot be shared between servers.
+# false = vault 1 is stored by this plugin like the others. Items still in the
+#         normal ender chest are moved over when the player opens vault 1.
+# auto  = true with file storage, false with mysql
+vault-1-is-enderchest: auto
 # Worlds where vaults cannot be opened
 disabled-worlds: []
 # How often open vaults are saved, in minutes. They are always saved on close too.
@@ -91,6 +109,7 @@ messages:
   owner-offline: "&cVault 1 is the Minecraft ender chest and can only be opened while its owner is online."
   folia-enderchest: "&cFolia cannot safely show another player's Minecraft ender chest."
   vault-busy: "&cSomeone else is using that vault right now."
+  connection-lost: "&cYour vault was closed because the connection to the database was lost."
   vault-received: "&aYou now have %vault% vaults."
   item-returned: "&cAn item could not be stored and was returned to you."
 

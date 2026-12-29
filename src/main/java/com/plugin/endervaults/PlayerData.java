@@ -7,6 +7,7 @@ import java.io.DataOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -24,6 +25,8 @@ final class PlayerData {
     private int unlocked = 1;
     private int coins;
     private final Map<Integer, List<StoredItem>> vaults = new TreeMap<>();
+    /** Used slots per vault, when only those were loaded and not the items. */
+    private Map<Integer, Integer> summary;
 
     PlayerData(UUID owner) {
         this.owner = owner;
@@ -45,10 +48,26 @@ final class PlayerData {
         this.coins = Math.max(0, coins);
     }
 
+    synchronized void addCoins(int amount) {
+        coins = (int) Math.max(0, Math.min(Integer.MAX_VALUE, (long) coins + amount));
+    }
+
     synchronized boolean takeCoins(int amount) {
         if (amount < 0 || coins < amount) return false;
         coins -= amount;
         return true;
+    }
+
+    synchronized void refresh(int unlocked, int coins, Map<Integer, Integer> usedSlots) {
+        setUnlocked(unlocked);
+        setCoins(coins);
+        summary = new HashMap<>(usedSlots);
+    }
+
+    synchronized int usedSlots(int number) {
+        if (summary == null) return getVault(number).size();
+        Integer used = summary.get(number);
+        return used == null ? 0 : used;
     }
 
     synchronized List<StoredItem> getVault(int number) {
@@ -56,8 +75,13 @@ final class PlayerData {
         return items == null ? Collections.<StoredItem>emptyList() : items;
     }
 
+    synchronized Map<Integer, List<StoredItem>> getVaults() {
+        return new TreeMap<>(vaults);
+    }
+
     /** @return false if nothing changed */
     synchronized boolean setVault(int number, List<StoredItem> items) {
+        if (summary != null) summary.put(number, items.size());
         if (getVault(number).equals(items)) return false;
         if (items.isEmpty()) vaults.remove(number);
         else vaults.put(number, Collections.unmodifiableList(new ArrayList<>(items)));

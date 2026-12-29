@@ -33,8 +33,7 @@ final class VaultListener implements Listener {
     @EventHandler
     public void onJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
-        plugin.names().seen(player.getUniqueId(), player.getName());
-        plugin.store().joined(player.getUniqueId());
+        plugin.store().joined(player.getUniqueId(), player.getName());
     }
 
     @EventHandler(priority = EventPriority.MONITOR)
@@ -76,10 +75,10 @@ final class VaultListener implements Listener {
                 || !player.hasPermission("endervaults.use")) return;
         if (player.isSneaking() && player.getItemInHand() != null && player.getItemInHand().getType() != Material.AIR) return;
         if (event.getClickedBlock().getRelative(BlockFace.UP).getType().isOccluding()) return; // chest is blocked
-        PlayerData data = plugin.store().cached(player.getUniqueId());
-        if (data == null || plugin.vaults().unlocked(player, data) < 2) return;
+        boolean several = hasSeveralVaults(player);
+        if (!several && settings.vanillaFirstVault) return; // the block already does the right thing
         event.setCancelled(true);
-        Tasks.run(plugin, player, () -> plugin.menus().openList(player));
+        openFor(player, several);
     }
 
     /** Clicks on air always arrive cancelled, so this cannot use ignoreCancelled. */
@@ -90,8 +89,15 @@ final class VaultListener implements Listener {
         Player player = event.getPlayer();
         if (!plugin.settings().openFromHand || !player.hasPermission("endervaults.interact")) return;
         event.setCancelled(true);
+        openFor(player, hasSeveralVaults(player));
+    }
+
+    private boolean hasSeveralVaults(Player player) {
         PlayerData data = plugin.store().cached(player.getUniqueId());
-        boolean menu = data != null && plugin.vaults().unlocked(player, data) > 1;
+        return data != null && plugin.vaults().unlocked(player, data) > 1;
+    }
+
+    private void openFor(Player player, boolean menu) {
         Tasks.run(plugin, player, () -> {
             if (menu) plugin.menus().openList(player);
             else plugin.vaults().openOwn(player, 1);

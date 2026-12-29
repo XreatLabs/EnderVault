@@ -25,6 +25,11 @@ final class VaultHook {
         return economy != null && economy.has(player, amount) && economy.withdrawPlayer(player, amount).transactionSuccess();
     }
 
+    static boolean give(Player player, double amount) {
+        Economy economy = economy();
+        return economy != null && economy.depositPlayer(player, amount).transactionSuccess();
+    }
+
     static String format(double amount) {
         return economy().format(amount);
     }

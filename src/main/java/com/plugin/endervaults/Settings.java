@@ -20,11 +20,13 @@ final class Settings {
     final boolean useVault, usePlayerPoints, useCustomCoins;
     final boolean openFromHand, enderChestMenu, purchasePrompt, fireworks, sounds;
 
-    Settings(FileConfiguration config) {
+    /** @param shared whether vaults are shared between servers */
+    Settings(FileConfiguration config, boolean shared) {
         this.config = config;
         maxVaults = clamp(config.getInt("max-vaults"), 1, 45);
         vaultRows = clamp(config.getInt("vault-rows"), 1, 6);
-        vanillaFirstVault = config.getBoolean("vault-1-is-enderchest");
+        String vanilla = config.getString("vault-1-is-enderchest", "auto");
+        vanillaFirstVault = vanilla.equalsIgnoreCase("auto") ? !shared : Boolean.parseBoolean(vanilla);
         autosaveMinutes = clamp(config.getInt("autosave-minutes"), 1, 1440);
         List<String> worlds = config.getStringList("disabled-worlds");
         disabledWorlds = new HashSet<>(worlds);

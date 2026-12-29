@@ -2,6 +2,7 @@ package com.plugin.endervaults;
 
 import org.bukkit.Bukkit;
 import org.bukkit.command.CommandSender;
+import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.entity.Player;
 import org.bukkit.permissions.Permission;
 import org.bukkit.permissions.PermissionDefault;
@@ -9,35 +10,32 @@ import org.bukkit.plugin.Plugin;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
 
 public class EnderVaults extends JavaPlugin {
 
     private volatile Settings settings;
-    private NameIndex names;
-    private PlayerStore store;
+    private Storage store;
+    private boolean shared;
     private Currencies currencies;
     private VaultManager vaults;
     private PurchaseManager purchases;
     private Menus menus;
     private volatile boolean placeholders;
+    private final AtomicBoolean importing = new AtomicBoolean();
 
     @Override
     public void onEnable() {
         saveDefaultConfig();
-        settings = new Settings(getConfig());
+        shared = getConfig().getString("storage.type", "file").equalsIgnoreCase("mysql");
+        settings = new Settings(getConfig(), shared);
 
-        names = new NameIndex(getDataFolder().toPath().resolve("names.tsv"));
-        try {
-            names.load();
-        } catch (IOException e) {
-            getLogger().log(Level.WARNING, "Could not read names.tsv. Offline players are found again once they join.", e);
-        }
         vaults = new VaultManager(this);
-        store = new PlayerStore(getDataFolder().toPath().resolve("players"), getLogger(), vaults::hasOpenVault);
+        store = shared ? new MySqlStorage(mySqlConfig(), getDataFolder().toPath().resolve("recovery"), getLogger()) : openFiles();
         currencies = new Currencies(this);
         purchases = new PurchaseManager(this);
         menus = new Menus(this);
@@ -50,14 +48,13 @@ public class EnderVaults extends JavaPlugin {
         getCommand("aec").setTabCompleter(command);
         getServer().getPluginManager().registerEvents(new VaultListener(this), this);
 
-        store.executor().scheduleWithFixedDelay(this::flushNames, 10, 10, TimeUnit.SECONDS);
+        if (shared) Tasks.repeat(this, vaults::closeUnsafe, 40L);
         Tasks.repeat(this, vaults::autosave, settings.autosaveMinutes * 60L * 20L);
 
         Plugin papi = getServer().getPluginManager().getPlugin("PlaceholderAPI");
         if (papi != null && papi.isEnabled()) hook(papi);
         for (Player player : Bukkit.getOnlinePlayers()) { // after /reload
-            names.seen(player.getUniqueId(), player.getName());
-            store.joined(player.getUniqueId());
+            store.joined(player.getUniqueId(), player.getName());
         }
     }
 
@@ -66,12 +63,11 @@ public class EnderVaults extends JavaPlugin {
         if (menus == null) return; // startup failed
         vaults.saveAndCloseAll();
         store.close();
-        flushNames();
     }
 
     void reload() {
         reloadConfig();
-        settings = new Settings(getConfig());
+        settings = new Settings(getConfig(), shared); // changing the storage needs a restart
         registerVaultPermissions();
     }
 
@@ -85,12 +81,51 @@ public class EnderVaults extends JavaPlugin {
         }
     }
 
-    private void flushNames() {
+    private Path playerFiles() {
+        return getDataFolder().toPath().resolve("players");
+    }
+
+    private NameIndex loadNames() {
+        NameIndex names = new NameIndex(getDataFolder().toPath().resolve("names.tsv"));
         try {
-            names.flush();
-        } catch (IOException | RuntimeException e) {
-            getLogger().log(Level.SEVERE, "Could not save names.tsv. It will be retried.", e);
+            names.load();
+        } catch (IOException e) {
+            getLogger().log(Level.WARNING, "Could not read names.tsv. Offline players are found again once they join.", e);
         }
+        return names;
+    }
+
+    private Storage openFiles() {
+        return new FileStorage(playerFiles(), loadNames(), getLogger(), vaults::hasOpenVault);
+    }
+
+    private MySqlStorage.Config mySqlConfig() {
+        ConfigurationSection section = getConfig().getConfigurationSection("storage.mysql");
+        MySqlStorage.Config config = new MySqlStorage.Config();
+        config.host = section.getString("host", "localhost");
+        config.port = section.getInt("port", 3306);
+        config.database = section.getString("database", "minecraft");
+        config.username = section.getString("username", "");
+        config.password = section.getString("password", "");
+        config.prefix = section.getString("table-prefix", "endervaults_");
+        config.ssl = section.getBoolean("use-ssl");
+        if (settings.vanillaFirstVault) {
+            getLogger().warning("vault-1-is-enderchest is true, so vault 1 is not shared between servers. Set it to auto to share it.");
+        }
+        return config;
+    }
+
+    void importFiles(CommandSender sender) {
+        if (!shared) sender.sendMessage("Set storage.type to mysql and restart first.");
+        else if (importing.compareAndSet(false, true)) {
+            new Thread(() -> {
+                try {
+                    new FileImport(playerFiles(), loadNames(), (MySqlStorage) store, getLogger()).run(sender::sendMessage);
+                } finally {
+                    importing.set(false);
+                }
+            }, "EnderVaults-Import").start();
+        } else sender.sendMessage("An import is already running.");
     }
 
     /** Bukkit has no wildcards, so every numbered permission has to exist to get its default. */
@@ -132,8 +167,7 @@ public class EnderVaults extends JavaPlugin {
     }
 
     Settings settings() { return settings; }
-    NameIndex names() { return names; }
-    PlayerStore store() { return store; }
+    Storage store() { return store; }
     Currencies currencies() { return currencies; }
     VaultManager vaults() { return vaults; }
     PurchaseManager purchases() { return purchases; }

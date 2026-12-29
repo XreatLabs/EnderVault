@@ -45,6 +45,10 @@ final class NameIndex {
         return ids.get(name.toLowerCase(Locale.ROOT));
     }
 
+    synchronized String nameOf(UUID id) {
+        return names.get(id);
+    }
+
     synchronized void flush() throws IOException {
         if (!dirty) return;
         StringBuilder text = new StringBuilder();
