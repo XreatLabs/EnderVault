@@ -1,0 +1,34 @@
+name: EnderVaults
+version: ${project.version}
+main: com.plugin.endervaults.EnderVaults
+api-version: 1.13
+folia-supported: true
+softdepend: [Vault, PlayerPoints, PlaceholderAPI]
+author: xreatlabs
+description: ${project.description}
+commands:
+  echest:
+    description: Opens your ender chest or one of your vaults
+    usage: /<command> [number|list|buy|help|admin]
+    aliases: [ec, enderchest, ev, endervault]
+  aec:
+    description: Opens another player's ender chest or vault
+    usage: /<command> <player> [number]
+    aliases: [aechest, aenderchest]
+permissions:
+  endervaults.use:
+    description: Allows use of /ec
+    default: true
+  endervaults.interact:
+    description: Allows opening by right-clicking with an ender chest in hand
+    default: true
+  endervaults.buy:
+    description: Allows buying new vaults
+    default: true
+  endervaults.admin:
+    description: Allows /aec and /ec admin
+    default: op
+# Registered at startup:
+#   endervaults.open.<number>   (default: true)  may open that vault
+#   endervaults.vaults.<number> (default: false) owns that many vaults for free
+#   endervaults.rows.<1-6>      (default: false) has vaults with that many rows

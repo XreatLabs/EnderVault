@@ -1,87 +1,71 @@
-# EnderVaults - Expandable Ender Chests
+# EnderVaults
 
-A Minecraft plugin that allows players to unlock additional ender chest pages (vaults) using in-game currency or premium coins.
+Open your ender chest anywhere, and unlock more of them.
+
+EnderVaults gives players instant access to their normal Minecraft ender chest with `/ec` or by right-clicking with an ender chest in hand. On top of that, players can buy extra vaults (up to 45) or get them with a rank.
+
+One jar for Spigot, Paper and Folia, Minecraft 1.7.10 to 26.x. No required dependencies.
 
 ## Features
 
-- **Expandable Ender Chests**: Players start with 1 vault and can unlock up to 9 (configurable)
-- **Dual Currency System**: Purchase vaults with in-game money (Vault) or premium coins (PlayerPoints/Custom)
-- **GUI Interface**: Visual menu to view and manage unlocked vaults
-- **Permission System**: Control access to vaults with fine-grained permissions
-- **PlaceholderAPI Support**: Use `%endervaults_unlocked%` and `%endervaults_max_vaults%` in other plugins
-- **Fully Configurable**: Customize costs, messages, and features
-- **Multi-Version Support**: Compatible with Minecraft versions 1.8 through 1.21.8
+- **Open anywhere**: `/ec`, or right-click the air with an ender chest in hand
+- **Extra vaults**: separate storage for each one, bought with money or coins, or granted by permission
+- **Sizes per rank**: 1 to 6 rows with a permission
+- **Menu** showing all vaults and prices, with a confirmation before buying
+- **Admin tools**: view and edit other players' vaults, even while they are offline
+- **Safe storage**: vaults are saved on close, on disconnect, on shutdown and at intervals. Files are replaced atomically. Damaged files are never overwritten, and items that cannot be read or no longer fit are kept instead of deleted
+- **Existing items stay put**: vault 1 is the vanilla ender chest, so nothing needs to be migrated
 
 ## Commands
 
-- `/echest` - Opens default ender chest (page 1)
-- `/echest <number>` - Open specific unlocked vault
-- `/echest list` - Opens GUI menu with all pages (locked/unlocked)
-- `/echest buy <number>` - Buy the specified vault
-- `/echest admin <sub>` - Admin controls (WIP)
+| Command | Description | Permission |
+|---|---|---|
+| `/ec` (`/echest`, `/enderchest`, `/ev`) | Open your ender chest | `endervaults.use` |
+| `/ec <number>` | Open a vault | `endervaults.open.<number>` |
+| `/ec list` | Show all vaults | `endervaults.use` |
+| `/ec buy <number>` | Buy a vault | `endervaults.buy` |
+| `/aec <player> [number]` | Open another player's vault | `endervaults.admin` |
+| `/ec admin give <player> <number>` | Unlock vaults up to that number | `endervaults.admin` |
+| `/ec admin reset <player>` | Lock all but vault 1 (items are kept) | `endervaults.admin` |
+| `/ec admin clear <player> <number> confirm` | Delete the items in a vault | `endervaults.admin` |
+| `/ec admin coins <give\|take\|set> <player> <amount>` | Change built-in coins | `endervaults.admin` |
+| `/ec admin info <player>` | Show a player's vaults | `endervaults.admin` |
+| `/ec admin reload` | Reload the configuration | `endervaults.admin` |
 
-## Permissions
+If another plugin such as EssentialsX also has `/ec`, use `/echest`, `/ev` or `/endervaults:ec`.
 
-- `endervaults.use` - allows /echest
-- `endervaults.open.<number>` - allows opening specific vaults
-- `endervaults.buy` - allows buying new vaults
-- `endervaults.admin` - manage/reset other players' vaults
+## Other permissions
 
-## Configuration
+| Permission | Default | Description |
+|---|---|---|
+| `endervaults.interact` | everyone | Open with an ender chest in hand |
+| `endervaults.vaults.<number>` | nobody | Own that many vaults for free |
+| `endervaults.rows.<1-6>` | nobody | Vaults with that many rows (set `vault-rows` lower first) |
 
-```yaml
-# Vault configuration
-vaults:
-  1:
-    cost-money: 0
-    cost-coins: 0
-  2:
-    cost-money: 25000
-    cost-coins: 0
-  3:
-    cost-money: 50000
-    cost-coins: 10
-  # ... more vaults
+## Optional integrations
 
-# GUI Settings
-gui:
-  title: "Your Ender Vaults"
-  size: 27
-  unlocked-material: GREEN_STAINED_GLASS_PANE
-  locked-material: RED_STAINED_GLASS_PANE
+- **Vault** and an economy plugin: buy vaults with money. Vault 1.7.3 does not start on Minecraft 1.7.10, so use an older Vault release there. On Folia use VaultUnlocked, because the original Vault does not run there
+- **PlayerPoints**: buy vaults with coins. Alternatively use the built-in coins (`use-custom-coins`)
+- **PlaceholderAPI**: `%endervaults_unlocked%`, `%endervaults_max_vaults%`, `%endervaults_coins%`, and any placeholder in menu titles
 
-# Economy Settings
-economy:
-  use-vault: true
-  use-playerpoints: true
-  use-custom-coins: false
-```
+## Limitations
 
-## Requirements
-
-- Spigot/Paper 1.8 or higher
-- Vault (for economy integration)
-- PlayerPoints (optional, for coin integration)
-- PlaceholderAPI (optional, for placeholders)
+- Data is stored on the server itself. Vaults are not shared between servers in a network
+- Another player's vault 1 can only be opened while they are online, and not on Folia. Set `vault-1-is-enderchest: false` to store it like the others, which removes both limits. Items already in the vanilla ender chests are not moved and are only reachable while the setting is `true`
+- On Folia only one person at a time can have a vault open
 
 ## Installation
 
-1. Download the latest release
-2. Place the `.jar` file in your `plugins` folder
-3. Restart your server
-4. Configure the plugin in `plugins/EnderVaults/config.yml`
-5. Restart the server again
+Put the jar in the `plugins` folder and restart. Settings are in `plugins/EnderVaults/config.yml`.
 
-## Building from Source
+## Building from source
+
+Requires a JDK (8 or newer) and Maven.
 
 ```bash
-git clone https://github.com/xreatlabs/EnderVaults.git
-cd EnderVaults
+git clone https://github.com/XreatLabs/EnderVault.git
+cd EnderVault
 mvn clean package
 ```
 
-The compiled jar will be in the `target` directory.
-
-## Support
-
-For issues, feature requests, or contributions, please visit our [GitHub repository](https://github.com/xreatlabs/EnderVaults).
+The jar is written to `target/`.
